@@ -1,0 +1,255 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  DOCTOR
+  PATIENT
+}
+
+enum AppointmentStatus {
+  PENDING       // Chờ xác nhận
+  CONFIRMED     // Đã xác nhận
+  COMPLETED     // Đã khám
+  CANCELLED     // Đã hủy
+  NO_SHOW       // Không đến
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum DayOfWeek {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+model Clinic {
+  id          String   @id @default(cuid())
+  name        String
+  address     String
+  phone       String
+  email       String?
+  description String?
+  logo        String?  // URL to logo image
+
+  // Cấu hình
+  allowDoctorSelection Boolean @default(true) // Cho phép bệnh nhân chọn bác sĩ
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  doctors     Doctor[]
+
+  @@map("clinics")
+}
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  password      String   // Hashed password
+  role          UserRole @default(PATIENT)
+
+  // Thông tin cá nhân
+  fullName      String
+  phone         String   @unique
+  gender        Gender?
+  yearOfBirth   Int?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  doctor        Doctor?
+  patient       Patient?
+
+  @@map("users")
+}
+
+model Doctor {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  clinicId        String
+
+  // Thông tin bác sĩ
+  specialty       String   // Chuyên khoa
+  experience      Int      // Số năm kinh nghiệm
+  qualifications  String?  // Bằng cấp
+  avatar          String?  // URL to avatar image
+  bio             String?  // Tiểu sử
+
+  // Cấu hình lịch khám
+  slotDuration    Int      @default(30) // Độ dài mỗi ca: 30 hoặc 60 phút
+  maxPatientsPerSlot Int   @default(1)  // Số bệnh nhân tối đa mỗi khung giờ
+
+  // QR Code
+  qrCodeUrl       String?  // URL to QR code image
+  bookingUrl      String   @unique // URL để đặt lịch: clinic.com/doctor/dr-nguyen-van-a
+
+  isActive        Boolean  @default(true)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clinic          Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  schedules       Schedule[]
+  appointments    Appointment[]
+  unavailability  DoctorUnavailability[]
+
+  @@map("doctors")
+}
+
+model Schedule {
+  id          String     @id @default(cuid())
+  doctorId    String
+
+  // Lịch làm việc theo tuần
+  dayOfWeek   DayOfWeek
+  startTime   String     // HH:mm format (e.g., "08:00")
+  endTime     String     // HH:mm format (e.g., "12:00")
+
+  isActive    Boolean    @default(true)
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  // Relations
+  doctor      Doctor     @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorId, dayOfWeek, startTime]) // Không cho phép trùng lịch
+  @@map("schedules")
+}
+
+model DoctorUnavailability {
+  id          String   @id @default(cuid())
+  doctorId    String
+
+  // Ngày nghỉ, ngày lễ
+  date        DateTime @db.Date
+  startTime   String?  // Nếu null = nghỉ cả ngày
+  endTime     String?
+  reason      String?  // Lý do nghỉ
+
+  createdAt   DateTime @default(now())
+
+  // Relations
+  doctor      Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@map("doctor_unavailability")
+}
+
+model Patient {
+  id          String   @id @default(cuid())
+  userId      String?  @unique // Nullable vì có thể book mà không cần tạo tài khoản
+
+  // Thông tin bệnh nhân (cho trường hợp không có userId)
+  fullName    String
+  phone       String
+  zaloPhone   String?  // Số Zalo để nhận OTP và thông báo
+  gender      Gender
+  yearOfBirth Int
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  appointments Appointment[]
+
+  @@map("patients")
+}
+
+model Appointment {
+  id              String            @id @default(cuid())
+  doctorId        String
+  patientId       String
+
+  // Thông tin lịch hẹn
+  appointmentDate DateTime          @db.Date
+  startTime       String            // HH:mm format
+  endTime         String            // HH:mm format
+
+  // Trạng thái
+  status          AppointmentStatus @default(PENDING)
+
+  // Thông tin khám
+  reason          String?           // Lý do khám
+  notes           String?           // Ghi chú thêm
+
+  // Mã đặt lịch (để tra cứu)
+  bookingCode     String            @unique
+
+  // Reminder notifications
+  reminderSent1Day Boolean          @default(false) // Đã gửi nhắc 1 ngày trước
+  reminderSent2Hours Boolean        @default(false) // Đã gửi nhắc 2 giờ trước
+
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  // Relations
+  doctor          Doctor            @relation(fields: [doctorId], references: [id])
+  patient         Patient           @relation(fields: [patientId], references: [id])
+
+  @@index([doctorId, appointmentDate]) // Để query nhanh
+  @@index([bookingCode])
+  @@map("appointments")
+}
+
+model OTPLog {
+  id          String   @id @default(cuid())
+
+  phone       String   // Số điện thoại nhận OTP
+  otp         String   // Mã OTP (đã mã hóa)
+
+  expiresAt   DateTime // Thời gian hết hạn
+  verified    Boolean  @default(false) // Đã xác thực chưa
+
+  // Metadata
+  purpose     String   // "BOOKING", "LOGIN", etc.
+  ipAddress   String?
+  userAgent   String?
+
+  createdAt   DateTime @default(now())
+
+  @@index([phone, createdAt])
+  @@map("otp_logs")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+
+  userId      String?  // User thực hiện hành động
+  action      String   // "CREATE_APPOINTMENT", "CANCEL_APPOINTMENT", etc.
+  entity      String   // "Appointment", "Doctor", etc.
+  entityId    String   // ID của entity
+
+  // Metadata
+  changes     Json?    // Chi tiết thay đổi
+  ipAddress   String?
+  userAgent   String?
+
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}
